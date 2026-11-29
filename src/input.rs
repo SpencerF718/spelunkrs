@@ -1,4 +1,7 @@
+use std::error::Error;
+use std::fmt;
 use std::path::Path;
+use std::path::PathBuf;
 
 /// Errors that can occur while acquiring text from an input.
 #[derive(Debug)]
@@ -7,11 +10,35 @@ pub enum InputError {
     Io(std::io::Error),
     /// The file type is unsupported or does not have an implemented extractor.
     UnsupportedFileType(String),
+    /// The file path is unsupported.
+    UnsupportedPath(PathBuf),
 }
 
 impl From<std::io::Error> for InputError {
     fn from(error: std::io::Error) -> Self {
         Self::Io(error)
+    }
+}
+
+impl fmt::Display for InputError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Io(error) => write!(f, "IO error: {error}"),
+            Self::UnsupportedFileType(extension) if extension.is_empty() => {
+                write!(f, "missing extension")
+            }
+            Self::UnsupportedFileType(extension) => write!(f, "unknown extension: {extension}"),
+            Self::UnsupportedPath(path) => write!(f, "unsupported path: {}", path.display()),
+        }
+    }
+}
+
+impl Error for InputError {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        match self {
+            Self::Io(error) => Some(error),
+            Self::UnsupportedFileType(_) | Self::UnsupportedPath(_) => None,
+        }
     }
 }
 
@@ -344,5 +371,53 @@ mod tests {
                 path
             );
         }
+    }
+
+    #[test]
+    fn input_error_display_formats_io_error() {
+        let error = InputError::Io(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "file missing",
+        ));
+
+        assert_eq!(error.to_string(), "IO error: file missing");
+    }
+
+    #[test]
+    fn input_error_display_formats_unsupported_file_type_with_extension() {
+        let error = InputError::UnsupportedFileType("pdf".to_string());
+
+        assert_eq!(error.to_string(), "unknown extension: pdf");
+    }
+
+    #[test]
+    fn input_error_display_formats_missing_extension() {
+        let error = InputError::UnsupportedFileType(String::new());
+
+        assert_eq!(error.to_string(), "missing extension");
+    }
+
+    #[test]
+    fn input_error_display_formats_unsupported_path() {
+        let error = InputError::UnsupportedPath(PathBuf::from("link.md"));
+
+        assert_eq!(error.to_string(), "unsupported path: link.md");
+    }
+
+    #[test]
+    fn input_error_source_returns_some_only_for_io_variant() {
+        let io_error = InputError::Io(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "access denied",
+        ));
+        let file_type_error = InputError::UnsupportedFileType("pdf".to_string());
+        let path_error = InputError::UnsupportedPath(PathBuf::from("link.md"));
+
+        let source = io_error
+            .source()
+            .expect("Expected Some source for Io error");
+        assert_eq!(source.to_string(), "access denied");
+        assert!(file_type_error.source().is_none());
+        assert!(path_error.source().is_none());
     }
 }

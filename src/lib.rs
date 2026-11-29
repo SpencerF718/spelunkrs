@@ -19,6 +19,38 @@ pub(crate) fn test_tokenizer() -> &'static Tokenizer {
 pub use input::{FileType, InputError};
 pub use tokenizer::Tokenizer;
 
+/// Tokenizes a regular file or directory, returning its Chinese word counts.
+///
+/// # Errors
+///
+/// * [`InputError::Io`]: Metadata, directory, or file could not be read.
+/// * [`InputError::UnsupportedFileType`]: File format is unsupported.
+/// * [`InputError::UnsupportedPath`]: Path is neither a regular file nor a directory.
+///
+/// # Examples
+///
+/// ```
+/// use spelunkrs::{tokenize_path, Tokenizer};
+///
+/// let tokenizer = Tokenizer::new();
+/// assert!(tokenize_path(&tokenizer, "nonexistent.md").is_err());
+/// ```
+pub fn tokenize_path(
+    tokenizer: &Tokenizer,
+    path: impl AsRef<Path>,
+) -> Result<HashMap<String, usize>, InputError> {
+    let path = path.as_ref();
+    let metadata = std::fs::symlink_metadata(path)?;
+
+    if metadata.is_dir() {
+        tokenize_directory(tokenizer, path)
+    } else if metadata.is_file() {
+        tokenize_file(tokenizer, path)
+    } else {
+        Err(InputError::UnsupportedPath(path.to_path_buf()))
+    }
+}
+
 /// Extracts text from a file and returns its Chinese word occurrence counts.
 ///
 /// # Supported Formats
@@ -445,6 +477,120 @@ Translation: Let's test out this system.
                 assert_eq!(io_error.kind(), std::io::ErrorKind::InvalidData);
             }
             _ => panic!("Expected InputError::Io(InvalidData), got {:?}", result),
+        }
+    }
+
+    #[test]
+    fn tokenize_path_tokenizes_supported_regular_file() {
+        let tokenizer = crate::test_tokenizer();
+        let path = std::env::temp_dir().join(format!(
+            "tokenize_path_tokenizes_supported_regular_file-{}.md",
+            std::process::id()
+        ));
+        std::fs::write(&path, "你好世界，你好").unwrap();
+
+        let result = tokenize_path(tokenizer, &path);
+        let _ = std::fs::remove_file(&path);
+
+        let expected = HashMap::from([("你好".to_string(), 2), ("世界".to_string(), 1)]);
+        assert_eq!(result.unwrap(), expected);
+    }
+
+    #[test]
+    fn tokenize_path_tokenizes_directory_recursively() {
+        let tokenizer = crate::test_tokenizer();
+        let dir = std::env::temp_dir().join(format!(
+            "tokenize_path_tokenizes_directory_recursively-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let nested = dir.join("nested");
+        std::fs::create_dir_all(&nested).unwrap();
+        std::fs::write(dir.join("a.md"), "你好").unwrap();
+        std::fs::write(nested.join("b.txt"), "世界你好").unwrap();
+
+        let result = tokenize_path(tokenizer, &dir);
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let expected = HashMap::from([("你好".to_string(), 2), ("世界".to_string(), 1)]);
+        assert_eq!(result.unwrap(), expected);
+    }
+
+    #[test]
+    fn tokenize_path_returns_not_found_for_missing_path() {
+        let tokenizer = crate::test_tokenizer();
+        let missing = std::env::temp_dir().join(format!(
+            "tokenize_path_returns_not_found_for_missing_path-{}",
+            std::process::id()
+        ));
+
+        let result = tokenize_path(tokenizer, &missing);
+
+        match result {
+            Err(InputError::Io(io_error)) => {
+                assert_eq!(io_error.kind(), std::io::ErrorKind::NotFound);
+            }
+            _ => panic!("Expected InputError::Io(NotFound), got {:?}", result),
+        }
+    }
+
+    #[test]
+    fn tokenize_path_rejects_unsupported_file_type() {
+        let tokenizer = crate::test_tokenizer();
+        let path = std::env::temp_dir().join(format!(
+            "tokenize_path_rejects_unsupported_file_type-{}.exe",
+            std::process::id()
+        ));
+        std::fs::write(&path, "你好").unwrap();
+
+        let result = tokenize_path(tokenizer, &path);
+        let _ = std::fs::remove_file(&path);
+
+        match result {
+            Err(InputError::UnsupportedFileType(extension)) => {
+                assert_eq!(extension, "exe");
+            }
+            _ => panic!(
+                "Expected InputError::UnsupportedFileType(\"exe\"), got {:?}",
+                result
+            ),
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn tokenize_path_rejects_top_level_symlinks() {
+        let tokenizer = crate::test_tokenizer();
+        let dir = std::env::temp_dir().join(format!(
+            "tokenize_path_rejects_top_level_symlinks-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let real_file = dir.join("real.md");
+        std::fs::write(&real_file, "你好").unwrap();
+        let file_link = dir.join("file_link.md");
+        let dir_link = dir.join("dir_link");
+        std::os::unix::fs::symlink(&real_file, &file_link).unwrap();
+        std::os::unix::fs::symlink(&dir, &dir_link).unwrap();
+
+        let file_result = tokenize_path(tokenizer, &file_link);
+        let dir_result = tokenize_path(tokenizer, &dir_link);
+        let _ = std::fs::remove_dir_all(&dir);
+
+        match file_result {
+            Err(InputError::UnsupportedPath(path)) => assert_eq!(path, file_link),
+            _ => panic!(
+                "Expected InputError::UnsupportedPath({:?}), got {:?}",
+                file_link, file_result
+            ),
+        }
+        match dir_result {
+            Err(InputError::UnsupportedPath(path)) => assert_eq!(path, dir_link),
+            _ => panic!(
+                "Expected InputError::UnsupportedPath({:?}), got {:?}",
+                dir_link, dir_result
+            ),
         }
     }
 }
