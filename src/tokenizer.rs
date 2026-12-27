@@ -85,17 +85,35 @@ impl Default for Tokenizer {
     }
 }
 
-/// Returns 'true' if the char is a supported Chinese character.
+/// Returns `true` if the char is a supported Chinese character.
 ///
-/// Supports ideographic zero, CJK Unified Ideographs Extension A, and the
-/// primary CJK Unified Ideographs block. All whitespace, punctuation, and
-/// non-CJK characters return false.
+/// Supports ideographic zero and all Unicode CJK Unified Ideographs
+/// blocks (the primary block and Extensions A through J), excluding CJK
+/// Compatibility Ideographs. All whitespace, punctuation, and non-CJK
+/// characters return `false`.
 fn is_chinese(character: char) -> bool {
+    if character < '\u{3007}' {
+        return false;
+    }
+
+    // CJK Unified Ideographs
+    if matches!(character, '\u{4E00}'..='\u{9FFF}') {
+        return true;
+    }
+
     matches!(
         character,
-        '\u{3007}'                // Ideographic Number Zero
-        | '\u{3400}'..='\u{4DBF}' // CJK Unified Ideographs Extension A
-        | '\u{4E00}'..='\u{9FFF}' // CJK Unified Ideographs
+        '\u{3007}'                      // Ideographic Number Zero
+            | '\u{3400}'..='\u{4DBF}'   // CJK Unified Ideographs Extension A
+            | '\u{20000}'..='\u{2A6DF}' //                                  B
+            | '\u{2A700}'..='\u{2B73F}' //                                  C
+            | '\u{2B740}'..='\u{2B81F}' //                                  D
+            | '\u{2B820}'..='\u{2CEAF}' //                                  E
+            | '\u{2CEB0}'..='\u{2EBEF}' //                                  F
+            | '\u{2EBF0}'..='\u{2EE5F}' //                                  I
+            | '\u{30000}'..='\u{3134F}' //                                  G
+            | '\u{31350}'..='\u{323AF}' //                                  H
+            | '\u{323B0}'..='\u{3347F}' //                                  J
     )
 }
 
@@ -105,20 +123,74 @@ mod tests {
 
     #[test]
     fn is_chinese_accepts_supported_cjk_ranges_and_ideographic_zero() {
+        assert!(is_chinese('我'));
         assert!(is_chinese('\u{3007}'));
         assert!(is_chinese('\u{3400}'));
         assert!(is_chinese('\u{4DBF}'));
-        assert!(is_chinese('一'));
-        assert!(is_chinese('鿿'));
-        assert!(is_chinese('我'));
+        assert!(is_chinese('\u{4E00}'));
+        assert!(is_chinese('\u{9FFF}'));
+        assert!(is_chinese('\u{20000}'));
+        assert!(is_chinese('\u{2A6DF}'));
+        assert!(is_chinese('\u{2A700}'));
+        assert!(is_chinese('\u{2B73F}'));
+        assert!(is_chinese('\u{2B740}'));
+        assert!(is_chinese('\u{2B81F}'));
+        assert!(is_chinese('\u{2B820}'));
+        assert!(is_chinese('\u{2CEAF}'));
+        assert!(is_chinese('\u{2CEB0}'));
+        assert!(is_chinese('\u{2EBEF}'));
+        assert!(is_chinese('\u{2EBF0}'));
+        assert!(is_chinese('\u{2EE5F}'));
+        assert!(is_chinese('\u{30000}'));
+        assert!(is_chinese('\u{3134F}'));
+        assert!(is_chinese('\u{31350}'));
+        assert!(is_chinese('\u{323AF}'));
+        assert!(is_chinese('\u{323B0}'));
+        assert!(is_chinese('\u{3347F}'));
+    }
 
+    #[test]
+    fn is_chinese_rejects_gaps_compatibility_blocks_and_non_cjk() {
         assert!(!is_chinese('0'));
-        assert!(!is_chinese('\u{33FF}'));
-        assert!(!is_chinese('\u{4DC0}'));
-        assert!(!is_chinese('\u{A000}'));
         assert!(!is_chinese('A'));
         assert!(!is_chinese('.'));
         assert!(!is_chinese('\n'));
+        assert!(!is_chinese('\u{3006}'));
+        assert!(!is_chinese('\u{3008}'));
+        assert!(!is_chinese('\u{33FF}'));
+        assert!(!is_chinese('\u{4DC0}'));
+        assert!(!is_chinese('\u{4DFF}'));
+        assert!(!is_chinese('\u{A000}'));
+        assert!(!is_chinese('\u{F900}'));
+        assert!(!is_chinese('\u{FAFF}'));
+        assert!(!is_chinese('\u{1FFFF}'));
+        assert!(!is_chinese('\u{2A6E0}'));
+        assert!(!is_chinese('\u{2A6FF}'));
+        assert!(!is_chinese('\u{2EE60}'));
+        assert!(!is_chinese('\u{2F800}'));
+        assert!(!is_chinese('\u{2FA1F}'));
+        assert!(!is_chinese('\u{2FFFF}'));
+        assert!(!is_chinese('\u{33480}'));
+    }
+
+    #[test]
+    fn tokenize_preserves_extended_cjk_ideographs() {
+        let tokenizer = crate::test_tokenizer();
+
+        let ext_b = tokenizer.tokenize("\u{20000}");
+        let expected_ext_b = HashMap::from([("\u{20000}".to_string(), 1)]);
+        assert_eq!(ext_b, expected_ext_b);
+
+        let ext_j = tokenizer.tokenize("\u{323B0}");
+        let expected_ext_j = HashMap::from([("\u{323B0}".to_string(), 1)]);
+        assert_eq!(ext_j, expected_ext_j);
+    }
+
+    #[test]
+    fn tokenize_ignores_cjk_compatibility_ideographs() {
+        let tokenizer = crate::test_tokenizer();
+        let result = tokenizer.tokenize("\u{F900}\u{2F800}");
+        assert!(result.is_empty());
     }
 
     #[test]
